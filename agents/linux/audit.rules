@@ -1,0 +1,10 @@
+# Wazuh 4.14.11 Linux auditd rules
+# Logs commands executed with effective UID 0 (root) using key "audit-wazuh-c",
+# which maps to "command" in ruleset/lists/audit-keys and triggers rule 80792.
+#
+# Do NOT load these rules blindly on a production host without reviewing volume.
+# To install on a dedicated Linux lab VM:
+#   copy to /etc/audit/rules.d/wazuh.rules and reload with `augenrules --load`.
+
+-a exit,always -F arch=b64 -F euid=0 -S execve -k audit-wazuh-c
+-a exit,always -F arch=b32 -F euid=0 -S execve -k audit-wazuh-c

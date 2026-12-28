@@ -1,0 +1,57 @@
+<!-- Custom Linux detection rules for SOC Home Lab (Wazuh 4.14.11) -->
+<!-- Parent rule IDs verified against github.com/wazuh/wazuh tag v4.14.11: -->
+<!--   2947 / 2961 : ruleset/rules/0020-syslog_rules.xml (User added to group sudo) -->
+<!--   550 / 554   : ruleset/rules/0015-ossec_rules.xml  (FIM modified / added) -->
+<!--   80792       : ruleset/rules/0365-auditd_rules.xml (audit-wazuh-c -> command) -->
+<group name="local,linux,soc_lab,">
+
+  <!-- 100200: User added to sudo group -->
+  <rule id="100200" level="10">
+    <if_sid>2947,2961</if_sid>
+    <description>SOC LAB: User added to sudo group</description>
+    <mitre>
+      <id>T1098</id>
+      <id>T1548.003</id>
+    </mitre>
+    <group>privilege_escalation,account_manipulation,</group>
+  </rule>
+
+  <!-- 100201: SSH authorized_keys created or modified (FIM) -->
+  <rule id="100201" level="10">
+    <if_sid>550,554</if_sid>
+    <match>authorized_keys</match>
+    <description>SOC LAB: SSH authorized_keys file created or modified</description>
+    <mitre>
+      <id>T1098.004</id>
+    </mitre>
+    <group>syscheck,persistence,ssh_keys,</group>
+  </rule>
+
+  <!-- 100202: Cron job created or modified (FIM) -->
+  <rule id="100202" level="8">
+    <if_sid>550,554</if_sid>
+    <regex type="pcre2">(/etc/crontab|/etc/cron\.|/var/spool/cron/)</regex>
+    <description>SOC LAB: Cron job file created or modified</description>
+    <mitre>
+      <id>T1053.003</id>
+    </mitre>
+    <group>syscheck,persistence,cron,</group>
+  </rule>
+
+  <!-- 100203: Download piped to a shell (auditd hex-encoded EXECVE argument) -->
+  <!-- Note: auditd hex-encodes arguments that contain spaces (e.g. a2=6375726C20...7C207368). -->
+  <!-- This catches shell-wrapped forms (`sh -c "curl ... | sh"`) in EXECVE aN= values. -->
+  <!-- Bare interactive `curl URL | sh` splits across separate EXECVE records. -->
+  <!-- Validate with wazuh-logtest against your lab VM's real /var/log/audit/audit.log. -->
+  <rule id="100203" level="10">
+    <if_sid>80792</if_sid>
+    <regex type="pcre2">(?i)a\d+=(?:[0-9A-F]{2})*?(?:6375726C|77676574)20(?:[0-9A-F]{2})*?7C(?:20)*(?:2F(?:[0-9A-F]{2})*?2F)?(?:7368|62617368|64617368|7A7368)(?:20|\s|$)</regex>
+    <description>SOC LAB: Possible download piped to shell detected</description>
+    <mitre>
+      <id>T1059.004</id>
+      <id>T1105</id>
+    </mitre>
+    <group>execution,audit_command,download_exec,</group>
+  </rule>
+
+</group>
