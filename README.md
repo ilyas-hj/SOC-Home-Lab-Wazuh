@@ -10,13 +10,19 @@ A Wazuh-based **SOC Home Lab** (`v4.14.11`, single-node Docker deployment) for c
 
 ```text
 SOC-Home-Lab-Wazuh/
+├── .env.example                   # Template for WAZUH_BIND_IP (copy to wazuh-docker/single-node/.env)
 ├── .gitignore
 ├── README.md
+├── agents/
+│   └── linux/
+│       ├── agent.conf             # Linux agent config (journald, audit.log, FIM)
+│       └── audit.rules            # auditd rules logging root commands (key: audit-wazuh-c)
 ├── config/
 │   └── single-node/
-│       ├── docker-compose.yml     # Hardened single-node stack (loopback-only ports)
-│       └── wazuh_manager.conf     # Manager config tuned for home lab resources
+│       ├── docker-compose.yml     # Hardened single-node stack (configurable bind IP for 1514/1515)
+│       └── wazuh_manager.conf     # Manager config tuned for home lab resources (enrollment password on)
 └── custom-rules/
+    ├── linux_rules.xml            # Custom Linux detection rules (IDs 100200-100203)
     └── soc_lab_rules.xml          # Custom Sysmon / PowerShell detection rules
 ```
 
@@ -26,9 +32,9 @@ SOC-Home-Lab-Wazuh/
 
 ### 1. Hardened Docker Compose (`config/single-node/docker-compose.yml`)
 Changes relative to upstream `wazuh/wazuh-docker` **`v4.14.11`**:
-- Bound exposed host ports exclusively to loopback (`127.0.0.1`):
-  - Manager agent communication: `127.0.0.1:1514:1514`
-  - Manager agent enrollment: `127.0.0.1:1515:1515`
+- Bound exposed host ports securely:
+  - Manager agent communication: `${WAZUH_BIND_IP:-127.0.0.1}:1514:1514`
+  - Manager agent enrollment: `${WAZUH_BIND_IP:-127.0.0.1}:1515:1515`
   - Indexer API: `127.0.0.1:9200:9200`
   - Dashboard UI: `127.0.0.1:443:5601`
 - Removed unused host port mappings for `514/udp` (syslog) and `55000` (API).
@@ -36,16 +42,21 @@ Changes relative to upstream `wazuh/wazuh-docker` **`v4.14.11`**:
 ### 2. Wazuh Manager Config (`config/single-node/wazuh_manager.conf`)
 Changes relative to upstream `wazuh/wazuh-docker` **`v4.14.11`**:
 - Disabled `<vulnerability-detection>` (`<enabled>no</enabled>`) to reduce memory and disk overhead on a local home lab.
+- Enabled `<use_password>yes</use_password>` inside `<auth>` so agents must present the enrollment password in `/var/ossec/etc/authd.pass`.
 
 ---
 
 ## Custom Detection Rules
 
-Defined in [`custom-rules/soc_lab_rules.xml`](custom-rules/soc_lab_rules.xml):
+Defined in [`custom-rules/soc_lab_rules.xml`](custom-rules/soc_lab_rules.xml) and [`custom-rules/linux_rules.xml`](custom-rules/linux_rules.xml):
 
 | Rule ID | Level | Parent SID | MITRE ATT&CK | Description |
 | ------- | ----- | ---------- | ------------ | ----------- |
 | `100100` | `10` | `61603` (Sysmon Event 1) | `T1059.001` | Detects `powershell.exe` / `pwsh.exe` launched with `-EncodedCommand`, `-ExecutionPolicy Bypass`, or `-WindowStyle Hidden`. |
+| `100200` | `10` | `2947,2961` (usermod/gpasswd) | `T1098`, `T1548.003` | Detects a user added to the `sudo` group. |
+| `100201` | `10` | `550,554` (FIM) | `T1098.004` | Detects SSH `authorized_keys` file created or modified. |
+| `100202` | `8` | `550,554` (FIM) | `T1053.003` | Detects cron job file created or modified. |
+| `100203` | `10` | `80792` (auditd `audit-wazuh-c`) | `T1059.004`, `T1105` | Detects possible `curl`/`wget` piped to a shell in auditd command events. |
 
 ---
 
@@ -77,7 +88,10 @@ cd ../..
 ```powershell
 Copy-Item config/single-node/docker-compose.yml wazuh-docker/single-node/docker-compose.yml -Force
 Copy-Item config/single-node/wazuh_manager.conf wazuh-docker/single-node/config/wazuh_cluster/wazuh_manager.conf -Force
+Copy-Item .env.example wazuh-docker/single-node/.env
 ```
+
+> **Where `.env` must go:** Place `.env` in `wazuh-docker/single-node/.env` (the same directory as `docker-compose.yml`). Leave `WAZUH_BIND_IP=127.0.0.1` for local-only testing, or set it to your host LAN IP (e.g. `192.168.1.10`) so remote agents can reach ports `1514` and `1515`. Ports `9200` and `443` always remain on `127.0.0.1`.
 
 ### 4. Start the Wazuh stack
 ```powershell
@@ -87,17 +101,59 @@ docker compose up -d
 
 Access the dashboard at `https://127.0.0.1`.
 
+#### Enrollment password (`authd.pass`)
+Because `<use_password>yes</use_password>` is enabled in `wazuh_manager.conf`, agents must supply the password stored in `/var/ossec/etc/authd.pass` inside the manager container.
+
+To read the existing password (if one was generated):
+```powershell
+docker exec single-node-wazuh.manager-1 cat /var/ossec/etc/authd.pass
+```
+
+To set or rotate the password (replace `<STRONG_PASSWORD>` with your own secret; never commit it):
+```powershell
+docker exec single-node-wazuh.manager-1 sh -c 'umask 027; printf "%s\n" "<STRONG_PASSWORD>" > /var/ossec/etc/authd.pass; chown root:wazuh /var/ossec/etc/authd.pass'
+```
+
 ### 5. Deploy custom detection rules
-Copy `custom-rules/soc_lab_rules.xml` into the running manager container (or mount it directly as a volume under `/var/ossec/etc/rules/`), validate the syntax, and restart the manager:
+Copy `custom-rules/soc_lab_rules.xml` and `custom-rules/linux_rules.xml` into the running manager container (or mount them directly as a volume under `/var/ossec/etc/rules/`), validate the syntax, and restart the manager:
 
 ```powershell
 docker cp ../../custom-rules/soc_lab_rules.xml single-node-wazuh.manager-1:/var/ossec/etc/rules/soc_lab_rules.xml
-docker exec single-node-wazuh.manager-1 chown wazuh:wazuh /var/ossec/etc/rules/soc_lab_rules.xml
+docker cp ../../custom-rules/linux_rules.xml single-node-wazuh.manager-1:/var/ossec/etc/rules/linux_rules.xml
+docker exec single-node-wazuh.manager-1 chown wazuh:wazuh /var/ossec/etc/rules/soc_lab_rules.xml /var/ossec/etc/rules/linux_rules.xml
 docker exec single-node-wazuh.manager-1 /var/ossec/bin/wazuh-analysisd -t
 docker restart single-node-wazuh.manager-1
 ```
 
 *(Adjust the container name if your Compose project directory has a different name.)*
+
+### 6. Linux Agent Setup (pinned `4.14.11`)
+
+#### Install the pinned Wazuh agent (Debian/Ubuntu example)
+```bash
+curl -sO https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_amd64.deb
+sudo WAZUH_MANAGER='<MANAGER_IP>' WAZUH_REGISTRATION_PASSWORD='<STRONG_PASSWORD>' dpkg -i ./wazuh-agent_4.14.11-1_amd64.deb
+sudo apt-mark hold wazuh-agent
+```
+
+#### Apply agent config and audit rules
+1. Copy `agents/linux/audit.rules` to `/etc/audit/rules.d/wazuh.rules` on the Linux lab VM and reload `auditd` (`sudo augenrules --load`).
+2. Copy `agents/linux/agent.conf` to the manager's shared group config (`/var/ossec/etc/shared/default/agent.conf`) **or** merge the `<localfile>` and `<syscheck>` blocks into `/var/ossec/etc/ossec.conf` on the agent.
+3. Enable and start the agent:
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now wazuh-agent
+   ```
+
+#### Verify enrollment & test rules
+On the manager container:
+```powershell
+docker exec single-node-wazuh.manager-1 /var/ossec/bin/agent_control -l
+docker exec single-node-wazuh.manager-1 /var/ossec/bin/wazuh-analysisd -t
+docker exec -i single-node-wazuh.manager-1 /var/ossec/bin/wazuh-logtest
+```
+
+*(Note: verify `journald` vs `/var/log/auth.log` on your distro—if your Linux VM does not use `journald`, switch the first `<localfile>` in `agents/linux/agent.conf` to `<log_format>syslog</log_format>` and `<location>/var/log/auth.log</location>`.)*
 
 ---
 
