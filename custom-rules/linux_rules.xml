@@ -38,13 +38,14 @@
     <group>syscheck,persistence,cron,</group>
   </rule>
 
-  <!-- 100203: Download piped to a shell (auditd command) -->
-  <!-- Note: auditd logs per-process EXECVE records, so a bare `curl URL | sh` splits -->
-  <!-- across separate events; this rule catches shell-wrapped forms (`sh -c "curl ... | sh"`) -->
-  <!-- and should be validated with wazuh-logtest against your lab VM's audit.log. -->
+  <!-- 100203: Download piped to a shell (auditd hex-encoded EXECVE argument) -->
+  <!-- Note: auditd hex-encodes arguments that contain spaces (e.g. a2=6375726C20...7C207368). -->
+  <!-- This catches shell-wrapped forms (`sh -c "curl ... | sh"`) in EXECVE aN= values. -->
+  <!-- Bare interactive `curl URL | sh` splits across separate EXECVE records. -->
+  <!-- Validate with wazuh-logtest against your lab VM's real /var/log/audit/audit.log. -->
   <rule id="100203" level="10">
     <if_sid>80792</if_sid>
-    <regex type="pcre2">(?i)\b(curl|wget)\b[^|]*\|\s*(/\S*/)?(sh|bash|zsh|dash)\b</regex>
+    <regex type="pcre2">(?i)a\d+=(?:[0-9A-F]{2})*?(?:6375726C|77676574)20(?:[0-9A-F]{2})*?7C(?:20)*(?:2F(?:[0-9A-F]{2})*?2F)?(?:7368|62617368|64617368|7A7368)(?:20|\s|$)</regex>
     <description>SOC LAB: Possible download piped to shell detected</description>
     <mitre>
       <id>T1059.004</id>

@@ -91,7 +91,7 @@ Copy-Item config/single-node/wazuh_manager.conf wazuh-docker/single-node/config/
 Copy-Item .env.example wazuh-docker/single-node/.env
 ```
 
-> **Where `.env` must go:** Place `.env` in `wazuh-docker/single-node/.env` (the same directory as `docker-compose.yml`). Leave `WAZUH_BIND_IP=127.0.0.1` for local-only testing, or set it to your host LAN IP (e.g. `192.168.1.10`) so remote agents can reach ports `1514` and `1515`. Ports `9200` and `443` always remain on `127.0.0.1`.
+> **Where `.env` must go:** Place `.env` in `wazuh-docker/single-node/.env` (the same directory as `docker-compose.yml`). Leave `WAZUH_BIND_IP=127.0.0.1` for local-only testing, or set it to your host LAN IP (e.g. `192.168.1.10`) so remote agents can reach ports `1514` and `1515`. Once `WAZUH_BIND_IP` is set to a LAN IP, agents on the Docker host itself must also use that LAN IP (not `127.0.0.1`). Ports `9200` and `443` always remain on `127.0.0.1`.
 
 ### 4. Start the Wazuh stack
 ```powershell
@@ -104,14 +104,15 @@ Access the dashboard at `https://127.0.0.1`.
 #### Enrollment password (`authd.pass`)
 Because `<use_password>yes</use_password>` is enabled in `wazuh_manager.conf`, agents must supply the password stored in `/var/ossec/etc/authd.pass` inside the manager container.
 
-To read the existing password (if one was generated):
+To read the generated password:
 ```powershell
-docker exec single-node-wazuh.manager-1 cat /var/ossec/etc/authd.pass
+docker exec single-node-wazuh.manager-1 grep "Random password" /var/ossec/logs/ossec.log
 ```
 
-To set or rotate the password (replace `<STRONG_PASSWORD>` with your own secret; never commit it):
+To set or rotate the password, then restart (avoid `$` and quotes in `<STRONG_PASSWORD>`; never commit it):
 ```powershell
-docker exec single-node-wazuh.manager-1 sh -c 'umask 027; printf "%s\n" "<STRONG_PASSWORD>" > /var/ossec/etc/authd.pass; chown root:wazuh /var/ossec/etc/authd.pass'
+docker exec single-node-wazuh.manager-1 sh -c "umask 027; echo '<STRONG_PASSWORD>' > /var/ossec/etc/authd.pass; chown root:wazuh /var/ossec/etc/authd.pass"
+docker restart single-node-wazuh.manager-1
 ```
 
 ### 5. Deploy custom detection rules
@@ -137,8 +138,18 @@ sudo apt-mark hold wazuh-agent
 ```
 
 #### Apply agent config and audit rules
-1. Copy `agents/linux/audit.rules` to `/etc/audit/rules.d/wazuh.rules` on the Linux lab VM and reload `auditd` (`sudo augenrules --load`).
-2. Copy `agents/linux/agent.conf` to the manager's shared group config (`/var/ossec/etc/shared/default/agent.conf`) **or** merge the `<localfile>` and `<syscheck>` blocks into `/var/ossec/etc/ossec.conf` on the agent.
+1. On the Linux lab VM, install `auditd`, copy `agents/linux/audit.rules` to `/etc/audit/rules.d/wazuh.rules`, and reload `auditd`:
+   ```bash
+   sudo apt install -y auditd
+   sudo cp agents/linux/audit.rules /etc/audit/rules.d/wazuh.rules
+   sudo augenrules --load
+   ```
+2. Deploy `agents/linux/agent.conf` to the manager's shared group config and validate it:
+   ```powershell
+   docker cp ../../agents/linux/agent.conf single-node-wazuh.manager-1:/var/ossec/etc/shared/default/agent.conf
+   docker exec single-node-wazuh.manager-1 chown wazuh:wazuh /var/ossec/etc/shared/default/agent.conf
+   docker exec single-node-wazuh.manager-1 /var/ossec/bin/verify-agent-conf
+   ```
 3. Enable and start the agent:
    ```bash
    sudo systemctl daemon-reload
