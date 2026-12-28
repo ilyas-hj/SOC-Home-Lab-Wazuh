@@ -1,0 +1,29 @@
+# Upstream Wazuh Docker clone (kept local with its own .git and generated certs)
+wazuh-docker/
+
+# TLS certificates and private keys
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+
+# Backup and temporary files
+*.backup
+*.backup.xml
+*.bak
+*.old
+*.tmp
+*.log
+
+# Local environment overrides
+.env
+.env.*
+!.env.example
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
